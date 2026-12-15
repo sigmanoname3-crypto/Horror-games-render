@@ -28,7 +28,8 @@ function step(a,b){const prev=new Map([[k(a),null]]),q=[a];
   if(!prev.has(k(b)))return null;
   let n=b,d=0,p=null;while(k(n)!==k(a)){p=n;n=prev.get(k(n));d++}
   return {next:p||a,d}}
-// ===== ESTADO =====
+// ===== SALA (um jogo completo por sala) =====
+function makeRoom(max,code,onEmpty){
 const H=[{name:'Sukuna'},{name:'Vini'}],P=new Map(),CH=[],AM=[],SHOT_KO_S=60,SHOT_RANGE=14,MAXAMMO=3,AMMO_N=3,CHIDORI_CD=10,KO_S=120,BOLT_V=16,wsolid=(l,x,z)=>solid(l,Math.floor(x/C),Math.floor(z/C));let cid=1,aid=1;let pages,open,won,burning,rid=0,nid=1;
 const bc=o=>{const s=JSON.stringify(o);for(const p of P.values())if(p.ws.readyState===1)p.ws.send(s)};
 function respawn(p){p.l=0;p.x=6.5*C+(Math.random()-.5)*2;p.z=11.5*C+(Math.random()-.5)*2;p.inv=Date.now()+3000;
@@ -44,11 +45,11 @@ newRound();
 // ao juntar as 6 páginas: a foto se forma, queima, a maldição acaba e o portão abre
 function startBurn(){burning=true;const r=rid;bc({t:'burn'});H.forEach(h=>h.stun=Math.max(h.stun,6.5));
   setTimeout(()=>{if(r===rid&&burning){burning=false;open=true}},6500)}
-wss.on('connection',ws=>{
-  const p={id:nid++,ws,x:6.5*C,z:11.5*C,l:0,ry:0,sp:0,inv:Date.now()+3000,hits:0,k:0,cd:0,ammo:MAXAMMO,sc:0};P.set(p.id,p);
-  ws.send(JSON.stringify({t:'init',id:p.id,L,C,pg:pages,open,gate:[14.5*C,1.5*C],tp:[p.x,p.z,0]}));ws.send(JSON.stringify({t:'ammo',n:p.ammo}));
+function join(ws,sk){
+  const p={id:nid++,ws,x:6.5*C,z:11.5*C,l:0,ry:0,sp:0,inv:Date.now()+3000,hits:0,k:sk===1?1:0,cd:0,ammo:MAXAMMO,sc:0};P.set(p.id,p);
+  ws.send(JSON.stringify({t:'init',code,max,id:p.id,L,C,pg:pages,open,gate:[14.5*C,1.5*C],tp:[p.x,p.z,0]}));ws.send(JSON.stringify({t:'ammo',n:p.ammo}));
   ws.on('message',m=>{let d;try{d=JSON.parse(m)}catch{return}
-    if(d.t==='p'&&!p.esc&&d.l>=0&&d.l<=2&&isFinite(d.x)&&isFinite(d.z)){p.x=+d.x;p.z=+d.z;p.l=d.l|0;p.ry=+d.ry||0;p.sp=d.sp?1:0}
+    if(d.t==='p'&&!p.esc&&d.l>=0&&d.l<=2&&isFinite(d.x)&&isFinite(d.z)){p.x=+d.x;p.z=+d.z;p.l=d.l|0;p.ry=+d.ry||0;p.sp=d.sp?1:0;p.cr=d.cr&&!d.sp?1:0}
     else if(d.t==='k')p.k=d.k===1?1:0;
     else if(d.t==='shot'){const now=Date.now();
       if(p.k===0&&!p.esc&&p.ammo>0&&now>=p.sc){p.sc=now+800;p.ammo--;const fx=-Math.sin(p.ry),fz=-Math.cos(p.ry);
@@ -63,10 +64,10 @@ wss.on('connection',ws=>{
         ws.send(JSON.stringify({t:'chi',cd:CHIDORI_CD}))}}
     else if(d.t==='pick'){const i=pages.findIndex(g=>g.id===d.id),g=pages[i];
       if(g&&!p.esc&&g.l===p.l&&Math.hypot(g.x-p.x,g.z-p.z)<3){pages.splice(i,1);if(!pages.length)setTimeout(startBurn,400);bc({t:'got',id:g.id,left:pages.length,by:p.id})}}});
-  ws.on('close',()=>P.delete(p.id))});
+  ws.on('close',()=>{P.delete(p.id);if(!P.size)stop()});return p}
 // ===== IA DOS CAÇADORES (Sukuna e Vini) =====
 const DT=.05;
-setInterval(()=>{
+const iv=setInterval(()=>{
   for(let i=CH.length-1;i>=0;i--){const c=CH[i];c.t-=DT;c.x+=c.dx*BOLT_V*DT;c.z+=c.dz*BOLT_V*DT;
     let dead=c.t<=0||wsolid(c.l,c.x,c.z);
     if(!dead)for(const h of H)if(!h.ko&&h.l===c.l&&Math.hypot(h.x-c.x,h.z-c.z)<1.3){h.ko=true;h.stun=KO_S;h.chase=false;bc({t:'ko',who:h.name,by:c.by,s:KO_S,how:'chi'});dead=true;break}
@@ -80,7 +81,7 @@ setInterval(()=>{
     let tgt=null,best=1e9;
     if(!h.stun)for(const p of P.values()){const pc=[p.l,Math.floor(p.x/C),Math.floor(p.z/C)];
       if(p.esc||solid(pc[0],pc[1],pc[2]))continue;const r=step(hc,pc);
-      if(r&&r.d<(p.sp?16:9)&&r.d<best){best=r.d;tgt=pc}}
+      if(r&&r.d<(p.cr?3:p.sp?16:9)&&r.d<best){best=r.d;tgt=pc}}
     h.chase=!!tgt;
     if(!tgt){if(!h.dest||k(h.dest)===k(hc)||Math.random()<.003)h.dest=rndCell();tgt=h.dest}
     const r=step(hc,tgt);if(!r)continue;
@@ -95,6 +96,20 @@ setInterval(()=>{
   const at=[...P.values()].filter(p=>p.esc).length;
   if(open&&!won&&P.size&&at===P.size){won=true;bc({t:'win'});setTimeout(newRound,8000)}
   const f=n=>+n.toFixed(2);
-  bc({t:'s',o:open?1:0,g:at,n:P.size,pl:[...P.values()].filter(p=>!p.esc).map(p=>[p.id,f(p.x),f(p.z),p.l,f(p.ry),p.k]),a:AM.map(a=>[a.id,a.l,f(a.x),f(a.z)]),c:CH.map(c=>[c.id,f(c.x),f(c.z),c.l]),h:H.map(h=>[f(h.x),f(h.z),h.l,f(h.ry),h.chase?1:0,h.ko?Math.ceil(h.stun):0])})
+  bc({t:'s',o:open?1:0,g:at,n:P.size,pl:[...P.values()].filter(p=>!p.esc).map(p=>[p.id,f(p.x),f(p.z),p.l,f(p.ry),p.k,p.cr|0]),a:AM.map(a=>[a.id,a.l,f(a.x),f(a.z)]),c:CH.map(c=>[c.id,f(c.x),f(c.z),c.l]),h:H.map(h=>[f(h.x),f(h.z),h.l,f(h.ry),h.chase?1:0,h.ko?Math.ceil(h.stun):0])})
 },DT*1000);
+function stop(){clearInterval(iv);onEmpty()}
+return {P,max,join}}
+// ===== SALAS (solo = 1 jogador, multiplayer = até 2) =====
+const rooms=new Map(),LET='ABCDEFGHJKLMNPQRSTUVWXYZ';
+const mkCode=()=>{let c;do{c=[0,1,2,3].map(()=>LET[Math.random()*LET.length|0]).join('')}while(rooms.has(c));return c};
+wss.on('connection',ws=>{let joined=false;ws.on('error',()=>{});
+  const err=m=>{if(ws.readyState===1)ws.send(JSON.stringify({t:'err',m}))};
+  ws.on('message',m=>{if(joined)return;let d;try{d=JSON.parse(m)}catch{return}
+    if(d.t!=='join')return;let r;
+    if(d.mode==='solo'||d.mode==='create'){const c=mkCode();r=makeRoom(d.mode==='solo'?1:2,c,()=>rooms.delete(c));rooms.set(c,r)}
+    else{r=rooms.get(String(d.code||'').toUpperCase().trim());
+      if(!r)return err('Sala não encontrada. Confira o código.');
+      if(r.P.size>=r.max)return err('Sala cheia (máximo 2 jogadores).')}
+    joined=true;r.join(ws,d.skin)})});
 srv.listen(process.env.PORT||3000,()=>console.log('Fanfic House online'));
